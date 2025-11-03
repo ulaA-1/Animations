@@ -13,31 +13,30 @@ import androidx.core.content.withStyledAttributes
 import ru.netology.nmedia.R
 import ru.netology.nmedia.util.AndroidUtils
 import kotlin.math.min
-import kotlin.random.Random
 
 class StatsView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
     defStyleAttr: Int = 0,
-    defStyleRes: Int = 0,
+    defStyleRes: Int = 0
 ) : View(context, attrs, defStyleAttr, defStyleRes) {
     private var radius = 0F
     private var center = PointF(0F, 0F)
-    private var oval = RectF(0F, 0F, 0F, 0F)
-
-    private var lineWidth = AndroidUtils.dp(context, 5F).toFloat()
+    private var oval = RectF()
+    private var lineWidth = AndroidUtils.dp(context, 6F).toFloat()
     private var fontSize = AndroidUtils.dp(context, 40F).toFloat()
     private var colors = emptyList<Int>()
 
-    private var progress = 0F
-    private var valueAnimator: ValueAnimator? = null
+    private var animator: ValueAnimator? = null
+    private var progressList = mutableListOf<Float>()
+    private var offsetAngle = 0F
 
     init {
         context.withStyledAttributes(attrs, R.styleable.StatsView) {
             lineWidth = getDimension(R.styleable.StatsView_lineWidth, lineWidth)
             fontSize = getDimension(R.styleable.StatsView_fontSize, fontSize)
             val resId = getResourceId(R.styleable.StatsView_colors, 0)
-            colors = resources.getIntArray(resId).toList()
+            if (resId != 0) colors = resources.getIntArray(resId).toList()
         }
     }
 
@@ -45,8 +44,8 @@ class StatsView @JvmOverloads constructor(
         style = Paint.Style.STROKE
         strokeWidth = lineWidth
         strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
     }
+
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         textAlign = Paint.Align.CENTER
@@ -55,58 +54,66 @@ class StatsView @JvmOverloads constructor(
 
     var data: List<Float> = emptyList()
         set(value) {
-            field = value
-            update()
+            field = if (value.isNotEmpty()) {
+                val sum = value.sum()
+                if (sum != 0F) value.map { it / sum } else value
+            } else emptyList()
+            progressList = MutableList(field.size) { 0f }
+            startAnimation()
         }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         radius = min(w, h) / 2F - lineWidth / 2
         center = PointF(w / 2F, h / 2F)
-        oval = RectF(
-            center.x - radius, center.y - radius,
-            center.x + radius, center.y + radius,
-        )
+        oval.set(center.x - radius, center.y - radius, center.x + radius, center.y + radius)
     }
 
     override fun onDraw(canvas: Canvas) {
-        if (data.isEmpty()) {
-            return
-        }
+        if (data.isEmpty()) return
 
-        var startFrom = -90F
+        var startAngle = -90F + offsetAngle
+
         for ((index, datum) in data.withIndex()) {
-            val angle = 360F * datum
-            paint.color = colors.getOrNull(index) ?: randomColor()
-            canvas.drawArc(oval, startFrom, angle * progress, false, paint)
-            startFrom += angle
+            val sweep = 360F * datum * progressList[index]
+            paint.color = colors.getOrNull(index) ?: 0xFF000000.toInt()
+            canvas.drawArc(oval, startAngle, sweep, false, paint)
+            startAngle += 360F * datum
         }
 
         canvas.drawText(
-            "%.2f%%".format(data.sum() * 100),
+            "%.0f%%".format(data.sum() * 100),
             center.x,
             center.y + textPaint.textSize / 4,
-            textPaint,
+            textPaint
         )
     }
 
-    private fun update() {
-        valueAnimator?.let {
-            it.removeAllListeners()
-            it.cancel()
-        }
-        progress = 0F
+    private fun startAnimation() {
+        animator?.cancel()
+        if (data.isEmpty()) return
 
-        valueAnimator = ValueAnimator.ofFloat(0F, 1F).apply {
-            addUpdateListener { anim ->
-                progress = anim.animatedValue as Float
-                invalidate()
-            }
-            duration = 500
+        animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 3000L
             interpolator = LinearInterpolator()
-        }.also {
-            it.start()
+            addUpdateListener { anim ->
+                val fraction = anim.animatedFraction
+                offsetAngle = 360f * fraction
+                data.forEachIndexed { index, datum ->
+                    progressList[index] = (fraction / 1f).coerceIn(0f, 1f)
+                }
+
+                invalidate()
+
+                if (fraction >= 1f) {
+                    postDelayed({
+                        progressList = MutableList(data.size) { 0f }
+                        invalidate()
+                        startAnimation()
+                    }, 500)
+                    cancel()
+                }
+            }
+            start()
         }
     }
-
-    private fun randomColor() = Random.nextInt(0xFF000000.toInt(), 0xFFFFFFFF.toInt())
 }
